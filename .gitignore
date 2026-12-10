@@ -11,8 +11,10 @@ test-results
 *.zip
 
 # Personal backup data: calibration profiles, session logs, symptom checks.
-# These are my own health data and must never be pushed.
-data/
+# These are my own health data and must never be pushed. Anchored to the project root
+# on purpose: a bare `data/` also hides `src/data/`, which is the application's own
+# source code.
+/data/
 # Local npm cache kept inside the project (used to avoid writing to C:).
 .npm-cache/
 # Portable Node.js runtime for this machine (binary, never committed).
