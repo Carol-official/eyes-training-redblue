@@ -12,6 +12,7 @@ import { changeLocale } from '../i18n';
 import { Banner, Button, Card, Field, Segmented } from '../ui';
 import { Diagnostics } from './Diagnostics';
 import { BackupSection, RemindersSection } from './SettingsSections';
+import { ShutdownSection } from './ShutdownSection';
 
 export function SettingsPage() {
   const { t } = useTranslation();
@@ -352,6 +353,7 @@ export function SettingsPage() {
 
       <BackupSection />
       <RemindersSection />
+      <ShutdownSection />
       <Diagnostics />
     </div>
   );

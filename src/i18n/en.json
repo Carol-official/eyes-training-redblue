@@ -538,6 +538,15 @@
     "importFailed": "Import failed: {{error}}",
     "resetAll": "Delete all local data",
     "resetConfirm": "This permanently deletes all local data. Sure?",
+    "shutdown": {
+      "title": "Local server",
+      "hint": "Stopping it disconnects this page immediately. Training records and calibration profiles stay in the browser and are not lost. To use the app again, run the launcher (启动.bat) once more.",
+      "button": "Stop the local server",
+      "confirm": "Stop the server? This page will stop working.",
+      "closing": "Stopping the server…",
+      "closed": "Server stopped. You can close this tab now.",
+      "unsupported": "This server has no shutdown route - the page was probably not served by the local launcher. Close the terminal window running the server instead."
+    },
     "diagnostics": {
       "title": "Error log",
       "hint": "Errors the app ran into are kept here, on this device only, so a problem can be traced later. They contain no training results, symptom answers or anything you typed. Nothing is sent anywhere.",

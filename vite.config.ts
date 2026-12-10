@@ -3,6 +3,7 @@ import { defineConfig, loadEnv, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import { fileURLToPath, URL } from 'node:url';
 
@@ -40,6 +41,42 @@ function originOf(url: string | undefined): string | null {
   }
 }
 
+/**
+ * Local-only shutdown endpoint, so the in-app button can stop the server.
+ *
+ * A web page cannot end an OS process by itself; the dev/preview server therefore
+ * accepts POST /__shutdown. Two guards keep it harmless:
+ *   - a custom header is required, so a random web page cannot fire it as a simple
+ *     cross-site request (that would need a CORS preflight, which this server never
+ *     grants);
+ *   - it only exists while a local server is running, so a static deployment has no
+ *     such route at all.
+ */
+function localShutdown(): Plugin {
+  const handler = (req: IncomingMessage, res: ServerResponse, next: () => void) => {
+    if (((req.url ?? '').split('?')[0] ?? '') !== '/__shutdown') return next();
+    if (req.method !== 'POST' || req.headers['x-local-shutdown'] !== '1') {
+      res.statusCode = 403;
+      res.end('{"ok":false}');
+      return;
+    }
+    res.statusCode = 200;
+    res.setHeader('content-type', 'application/json');
+    res.end('{"ok":true}');
+    // Let the response flush before the process disappears.
+    setTimeout(() => process.exit(0), 300);
+  };
+  return {
+    name: 'local-shutdown',
+    configureServer(server) {
+      server.middlewares.use(handler);
+    },
+    configurePreviewServer(server) {
+      server.middlewares.use(handler);
+    },
+  };
+}
+
 export default defineConfig(({ mode }) => ({
   base,
   // Pinned on purpose. Calibration profiles and session records live in browser
@@ -52,6 +89,7 @@ export default defineConfig(({ mode }) => ({
   plugins: [
     react(),
     cspConnectSrc(originOf({ ...loadEnv(mode, process.cwd(), 'VITE_'), ...process.env }.VITE_SUPABASE_URL)),
+    localShutdown(),
     VitePWA({
       registerType: 'prompt',
       includeAssets: ['icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png'],
