@@ -1,0 +1,17 @@
+node_modules
+dist
+dist-e2e
+dev-dist
+coverage
+playwright-report
+test-results
+.DS_Store
+*.local
+*.tsbuildinfo
+*.zip
+
+# Personal backup data: calibration profiles, session logs, symptom checks.
+# These are my own health data and must never be pushed.
+data/
+# Local npm cache kept inside the project (used to avoid writing to C:).
+.npm-cache/

@@ -1,0 +1,774 @@
+import { useEffect, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { useNavigate } from 'react-router-dom';
+import { getDb } from '../data/db';
+import type { CalibrationProfile, ClinicalPrism, WorthFourDotResult } from '../data/schema';
+import { sanitizeText } from '../data/sanitize';
+import { useSettings } from '../data/settingsStore';
+import { newId, nowIso } from '../data/util';
+import {
+  IDENTITY_TRANSFORM,
+  MAX_ROTATION_DEG,
+  MAX_ROTATION_STEP_DEG,
+  clampTransform,
+  type EyeTransform,
+} from '../engine/affine';
+import {
+  DEFAULT_CHANNEL_MAP,
+  DEFAULT_POLARITY,
+  channelColor,
+  type EyeChannelMap,
+  type PartnerChannel,
+  type Polarity,
+  type RenderOptions,
+} from '../engine/renderer';
+import { createStaircase, staircaseRespond, staircaseThreshold } from '../engine/staircase';
+import {
+  isPlausibleDistanceCm,
+  prismToPixelOffset,
+  pxToPrismDiopters,
+  round,
+  type ScreenGeometry,
+} from '../engine/units';
+import { ErgonomicsCard } from '../safety/ErgonomicsCard';
+import { Banner, Button, Card, Field, Segmented } from '../ui';
+import { CalibCanvas } from './CalibCanvas';
+import { PpiCardCalibration } from './PpiCardCalibration';
+import { PrismInputForm, defaultClinicalPrism } from './PrismInputForm';
+import {
+  CONTRAST_STAIRCASE,
+  contrastStimulus,
+  ghostStimulus,
+  glassesStimulus,
+  monoLeftStimulus,
+  monoRightStimulus,
+  offsetStimulus,
+  redBlueCheckStimulus,
+  worthFourDotResult,
+  worthStimulus,
+} from './stimuli';
+
+const STEPS = ['safety', 'screen', 'glasses', 'monocular', 'worth', 'offset', 'contrast', 'review'] as const;
+
+const hex = (rgb: readonly number[]): string =>
+  `#${rgb.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('').toUpperCase()}`;
+
+/**
+ * What each eye's field and target actually look like at the current settings. This is the
+ * readout that answers "is the palette right": on a printed red/blue card the fields are
+ * #FF0000 / #0000FF and they add up to #FF00FF.
+ */
+function paletteRows(channels: EyeChannelMap, polarity: Polarity, backgroundGray: number) {
+  const gray: [number, number, number] = [backgroundGray, backgroundGray, backgroundGray];
+  const row = (ch: EyeChannelMap['left']) => ({
+    field: polarity === 'field' ? channelColor(ch.channel, ch.gain) : gray,
+    target: polarity === 'field' ? ([0, 0, 0] as [number, number, number]) : channelColor(ch.channel, ch.gain),
+    channel: ch.channel,
+  });
+  const left = row(channels.left);
+  const right = row(channels.right);
+  const both =
+    polarity === 'field'
+      ? (left.field.map((v, i) => Math.min(255, v + (right.field[i] ?? 0))) as [number, number, number])
+      : gray;
+  return { left, right, both };
+}
+
+export function CalibrationWizard() {
+  const { t } = useTranslation();
+  const navigate = useNavigate();
+  const settings = useSettings();
+  const [step, setStep] = useState(0);
+  const [ppi, setPpi] = useState<{ widthPx: number; ppi: number } | null>(null);
+  const [distanceCm, setDistanceCm] = useState(60);
+  const [channels, setChannels] = useState<EyeChannelMap>(DEFAULT_CHANNEL_MAP);
+  const [lensPair, setLensPair] = useState<PartnerChannel>('blue');
+  const [eyeChoice, setEyeChoice] = useState<'A' | 'B' | null>(null);
+  const [backgroundGray, setBackgroundGray] = useState(0);
+  const [polarity, setPolarity] = useState<Polarity>(DEFAULT_POLARITY);
+  const [monoLeft, setMonoLeft] = useState<boolean | null>(null);
+  const [monoRight, setMonoRight] = useState<boolean | null>(null);
+  const [dotsSeen, setDotsSeen] = useState<number | null>(null);
+  const [alternating, setAlternating] = useState(false);
+  const [w4dNotes, setW4dNotes] = useState('');
+  const [prism, setPrism] = useState<ClinicalPrism>(defaultClinicalPrism());
+  const [useClinical, setUseClinical] = useState(true);
+  const [leftT, setLeftT] = useState<EyeTransform>({ ...IDENTITY_TRANSFORM });
+  const [seeded, setSeeded] = useState(false);
+  const [nudge, setNudge] = useState(5);
+  const [stair, setStair] = useState(() => createStaircase(CONTRAST_STAIRCASE));
+  const [equalCount, setEqualCount] = useState(0);
+  const [balanceOverride, setBalanceOverride] = useState<number | null>(null);
+  const [name, setName] = useState(() => `Profile ${new Date().toLocaleDateString()}`);
+  const [postureNote, setPostureNote] = useState('');
+
+  const geometry: ScreenGeometry | null = ppi ? { distanceM: distanceCm / 100, ppi: ppi.ppi } : null;
+
+  const baseOptions = useMemo<RenderOptions>(
+    () => ({
+      transforms: { left: leftT, right: { ...IDENTITY_TRANSFORM } },
+      channels,
+      contrast: { left: 1, right: 1 },
+      backgroundGray,
+      // Every calibration stimulus asks a question about bright, coloured targets, so those
+      // screens stay additive even when training itself runs in field polarity.
+      polarity: 'additive',
+    }),
+    [leftT, channels, backgroundGray],
+  );
+  const identityOptions = useMemo<RenderOptions>(
+    () => ({
+      ...baseOptions,
+      transforms: { left: { ...IDENTITY_TRANSFORM }, right: { ...IDENTITY_TRANSFORM } },
+    }),
+    [baseOptions],
+  );
+  /** The same picture, but composited exactly the way training sessions will be. */
+  const checkOptions = useMemo<RenderOptions>(
+    () => ({ ...identityOptions, polarity }),
+    [identityOptions, polarity],
+  );
+  const drawCheck = useMemo(() => redBlueCheckStimulus(channels), [channels]);
+
+  // ---- Stimuli (pure drawing functions in stimuli.ts) ----
+  /** Stable reference pair for the glasses test: A stays red, B stays the chosen partner. */
+  const baseMap = useMemo<EyeChannelMap>(
+    () => ({
+      left: { ...DEFAULT_CHANNEL_MAP.left, channel: 'red' },
+      right: { ...DEFAULT_CHANNEL_MAP.right, channel: lensPair },
+    }),
+    [lensPair],
+  );
+
+  const applyGlasses = (choice: 'A' | 'B', pair: PartnerChannel) => {
+    // A is the red square. If the left eye sees A, red is on the left.
+    const redIsLeft = choice === 'A';
+    setChannels({
+      left: { ...channels.left, channel: redIsLeft ? 'red' : pair },
+      right: { ...channels.right, channel: redIsLeft ? pair : 'red' },
+    });
+  };
+
+  const drawGlasses = useMemo(() => glassesStimulus(baseMap), [baseMap]);
+  const drawWorth = useMemo(() => worthStimulus(channels), [channels]);
+  const glassesOptions = useMemo<RenderOptions>(
+    () => ({ ...baseOptions, channels: baseMap }),
+    [baseOptions, baseMap],
+  );
+
+  const contrastOptions = useMemo<RenderOptions>(
+    () => ({ ...baseOptions, contrast: { left: 1, right: stair.value } }),
+    [baseOptions, stair.value],
+  );
+
+  // ---- Derived ----
+  const w4dResult: WorthFourDotResult = worthFourDotResult(dotsSeen, alternating, channels);
+  const palette = paletteRows(channels, polarity, backgroundGray);
+
+  const seedFromClinical = () => {
+    if (!geometry) return;
+    const o = prismToPixelOffset({ amountDelta: prism.amountDelta, base: prism.base, eye: 'left' }, geometry);
+    setLeftT({ dx: round(o.dx, 1), dy: round(o.dy, 1), rotationDeg: 0 });
+    setSeeded(true);
+  };
+
+  const nudgeLeft = (dx: number, dy: number) =>
+    setLeftT((tr) => clampTransform({ ...tr, dx: tr.dx + dx, dy: tr.dy + dy }));
+  const rotateLeft = (deg: number) =>
+    setLeftT((tr) =>
+      clampTransform({
+        ...tr,
+        rotationDeg: Math.max(-MAX_ROTATION_DEG, Math.min(MAX_ROTATION_DEG, tr.rotationDeg + deg)),
+      }),
+    );
+
+  const respondContrast = (which: 'left' | 'right' | 'equal') => {
+    if (which === 'equal') {
+      setEqualCount((n) => n + 1);
+      if (equalCount + 1 >= 2) setBalanceOverride(stair.value);
+      return;
+    }
+    // Right stronger -> reduce right (harder for the dominant eye); left stronger -> increase.
+    setStair((s) => staircaseRespond(s, which === 'right', CONTRAST_STAIRCASE));
+  };
+  const balanceRatio = balanceOverride ?? (stair.done ? (staircaseThreshold(stair) ?? stair.value) : null);
+
+  const canNext = (): boolean => {
+    switch (STEPS[step]) {
+      case 'safety':
+        return true;
+      case 'screen':
+        return !!ppi && isPlausibleDistanceCm(distanceCm);
+      case 'glasses':
+        return eyeChoice !== null;
+      case 'monocular':
+        return monoLeft !== null && monoRight !== null;
+      case 'worth':
+        return dotsSeen !== null || alternating;
+      case 'offset':
+        return true;
+      case 'contrast':
+        return balanceRatio !== null;
+      case 'review':
+        return true;
+      default:
+        return false;
+    }
+  };
+
+  const save = async () => {
+    if (!ppi) return;
+    const now = nowIso();
+    const profile: CalibrationProfile = {
+      id: newId('cal'),
+      name: sanitizeText(name, 120) || 'Profile',
+      createdAt: now,
+      updatedAt: now,
+      device: {
+        ppi: ppi.ppi,
+        cardWidthPx: ppi.widthPx,
+        dpr: window.devicePixelRatio || 1,
+        screenWidth: screen.width,
+        screenHeight: screen.height,
+      },
+      viewingDistanceCm: distanceCm,
+      channels,
+      backgroundGray,
+      polarity,
+      monocular: { leftVisible: !!monoLeft, rightVisible: !!monoRight },
+      worthFourDot: { result: w4dResult, dotsSeen: dotsSeen ?? 0, notes: sanitizeText(w4dNotes) },
+      clinicalPrism: useClinical ? prism : null,
+      offset: {
+        left: leftT,
+        right: { ...IDENTITY_TRANSFORM },
+        seededFromClinical: seeded,
+        splitMode: 'left',
+      },
+      contrastBalance: {
+        dominantEye: 'right',
+        balanceRatio: round(balanceRatio ?? 1, 2),
+        trials: stair.trials.length,
+      },
+      postureNote: sanitizeText(postureNote, 500),
+      quality: 'full',
+    };
+    await getDb().calibrations.put(profile);
+    settings.setActiveCalibration(profile.id);
+    navigate('/');
+  };
+
+  const current = STEPS[step]!;
+  const offsetDelta = geometry ? pxToPrismDiopters(Math.hypot(leftT.dx, leftT.dy), geometry) : 0;
+
+  // On the offset step, arrow keys nudge the left-eye image (except while typing in a field).
+  useEffect(() => {
+    if (current !== 'offset') return;
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT')) return;
+      const moves: Record<string, [number, number]> = {
+        ArrowLeft: [-1, 0],
+        ArrowRight: [1, 0],
+        ArrowUp: [0, -1],
+        ArrowDown: [0, 1],
+      };
+      const m = moves[e.key];
+      if (!m) return;
+      e.preventDefault();
+      const stepPx = e.shiftKey ? 1 : nudge;
+      setLeftT((tr) => clampTransform({ ...tr, dx: tr.dx + m[0] * stepPx, dy: tr.dy + m[1] * stepPx }));
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [current, nudge]);
+
+  return (
+    <div>
+      <h1>{t('calibration.title')}</h1>
+      <div className="steps" aria-label="steps">
+        {STEPS.map((s, i) => (
+          <span key={s} className={i === step ? 'current' : i < step ? 'done' : ''}>
+            {i + 1}. {t(`calibration.steps.${s}`)}
+          </span>
+        ))}
+      </div>
+
+      {current === 'safety' ? (
+        <>
+          <Banner tone="warn" title={t('disclaimer.notTreatment')}>
+            {t('disclaimer.statement')}
+          </Banner>
+          <ErgonomicsCard compact />
+        </>
+      ) : null}
+
+      {current === 'screen' ? (
+        <Card title={t('calibration.steps.screen')}>
+          <PpiCardCalibration initialWidthPx={ppi?.widthPx ?? null} onChange={setPpi} />
+          <Field
+            label={t('calibration.distance.label')}
+            htmlFor="distance"
+            hint={t('calibration.distance.hint')}
+          >
+            <input
+              id="distance"
+              type="number"
+              min={30}
+              max={120}
+              value={distanceCm}
+              onChange={(e) => setDistanceCm(Number(e.target.value))}
+              data-testid="distance-cm"
+            />
+          </Field>
+          {!isPlausibleDistanceCm(distanceCm) ? (
+            <Banner tone="danger">{t('calibration.distance.implausible')}</Banner>
+          ) : null}
+        </Card>
+      ) : null}
+
+      {current === 'glasses' ? (
+        <Card title={t('calibration.steps.glasses')}>
+          <p>{t('calibration.glasses.intro')}</p>
+          <p className="hint">{t('calibration.glasses.cvdHint')}</p>
+          <Field label={t('calibration.lens.type')}>
+            <Segmented
+              value={lensPair}
+              onChange={(v) => {
+                setLensPair(v);
+                if (eyeChoice) applyGlasses(eyeChoice, v);
+              }}
+              label={t('calibration.lens.type')}
+              options={[
+                { value: 'blue', label: t('calibration.lens.redBlue') },
+                { value: 'cyan', label: t('calibration.lens.redCyan') },
+              ]}
+            />
+          </Field>
+          <p className="hint">{t('calibration.lens.hint')}</p>
+          <CalibCanvas options={glassesOptions} draw={drawGlasses} testId="glasses-canvas" />
+          <Field label={t('calibration.glasses.question')}>
+            <Segmented
+              value={eyeChoice ?? ('' as 'A')}
+              onChange={(v) => {
+                setEyeChoice(v);
+                applyGlasses(v, lensPair);
+              }}
+              label={t('calibration.glasses.question')}
+              options={[
+                { value: 'A', label: t('calibration.glasses.squareA') },
+                { value: 'B', label: t('calibration.glasses.squareB') },
+              ]}
+            />
+          </Field>
+          {eyeChoice ? (
+            <Banner tone="success">
+              {t('calibration.glasses.result', {
+                left: t(`calibration.glasses.${channels.left.channel}`),
+                right: t(`calibration.glasses.${channels.right.channel}`),
+              })}
+            </Banner>
+          ) : null}
+          <h3>{t('calibration.ghost.title')}</h3>
+          <p>{t('calibration.ghost.intro')}</p>
+          <CalibCanvas options={identityOptions} draw={ghostStimulus} />
+          <Field
+            label={t('calibration.ghost.gainLeft', {
+              channel: t(`calibration.glasses.${channels.left.channel}`),
+            })}
+            htmlFor="gain-left"
+          >
+            <input
+              id="gain-left"
+              type="range"
+              min={0.3}
+              max={1}
+              step={0.01}
+              value={channels.left.gain}
+              onChange={(e) =>
+                setChannels({ ...channels, left: { ...channels.left, gain: Number(e.target.value) } })
+              }
+            />
+          </Field>
+          <Field
+            label={t('calibration.ghost.gainRight', {
+              channel: t(`calibration.glasses.${channels.right.channel}`),
+            })}
+            htmlFor="gain-right"
+          >
+            <input
+              id="gain-right"
+              type="range"
+              min={0.3}
+              max={1}
+              step={0.01}
+              value={channels.right.gain}
+              onChange={(e) =>
+                setChannels({ ...channels, right: { ...channels.right, gain: Number(e.target.value) } })
+              }
+            />
+          </Field>
+          <Field
+            label={t('calibration.ghost.background')}
+            htmlFor="bg-gray"
+            hint={t('calibration.ghost.backgroundHint')}
+          >
+            <input
+              id="bg-gray"
+              type="range"
+              min={0}
+              max={60}
+              step={1}
+              value={backgroundGray}
+              onChange={(e) => setBackgroundGray(Number(e.target.value))}
+            />
+          </Field>
+          <h3>{t('calibration.palette.title')}</h3>
+          <p>{t('calibration.palette.intro')}</p>
+          <Field label={t('calibration.palette.mode')} hint={t('calibration.palette.modeHint')}>
+            <Segmented
+              value={polarity}
+              onChange={setPolarity}
+              label={t('calibration.palette.mode')}
+              options={[
+                { value: 'field', label: t('calibration.palette.field') },
+                { value: 'additive', label: t('calibration.palette.additive') },
+              ]}
+            />
+          </Field>
+          <CalibCanvas options={checkOptions} draw={drawCheck} testId="palette-check-canvas" />
+          <table className="palette-table" data-testid="palette-table">
+            <thead>
+              <tr>
+                <th>{t('calibration.palette.eye')}</th>
+                <th>{t('calibration.palette.fieldColor')}</th>
+                <th>{t('calibration.palette.targetColor')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(
+                [
+                  { key: 'left', row: palette.left },
+                  { key: 'right', row: palette.right },
+                ] as const
+              ).map(({ key, row }) => (
+                <tr key={key}>
+                  <th scope="row">
+                    {t(`calibration.palette.${key}`, {
+                      channel: t(`calibration.glasses.${row.channel}`),
+                    })}
+                  </th>
+                  <td>
+                    <span
+                      className="swatch"
+                      style={{
+                        background: hex(row.field),
+                        border: '1px solid currentColor',
+                        display: 'inline-block',
+                        width: 14,
+                        height: 14,
+                        marginRight: 6,
+                        verticalAlign: 'middle',
+                      }}
+                    />
+                    {hex(row.field)}
+                  </td>
+                  <td>
+                    <span
+                      className="swatch"
+                      style={{
+                        background: hex(row.target),
+                        border: '1px solid currentColor',
+                        display: 'inline-block',
+                        width: 14,
+                        height: 14,
+                        marginRight: 6,
+                        verticalAlign: 'middle',
+                      }}
+                    />
+                    {hex(row.target)}
+                  </td>
+                </tr>
+              ))}
+              <tr>
+                <th scope="row">{t('calibration.palette.both')}</th>
+                <td colSpan={2}>
+                  <span
+                    className="swatch"
+                    style={{
+                      background: hex(palette.both),
+                      border: '1px solid currentColor',
+                      display: 'inline-block',
+                      width: 14,
+                      height: 14,
+                      marginRight: 6,
+                      verticalAlign: 'middle',
+                    }}
+                  />
+                  {hex(palette.both)}
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <p className="hint">{t('calibration.palette.expect')}</p>
+        </Card>
+      ) : null}
+
+      {current === 'monocular' ? (
+        <Card title={t('calibration.steps.monocular')}>
+          <p>{t('calibration.mono.introLeft')}</p>
+          <CalibCanvas options={identityOptions} draw={monoLeftStimulus} />
+          <Segmented
+            value={monoLeft === null ? ('' as 'yes') : monoLeft ? 'yes' : 'no'}
+            onChange={(v) => setMonoLeft(v === 'yes')}
+            label={t('calibration.mono.seeTriangle')}
+            options={[
+              { value: 'yes', label: t('common.yes') },
+              { value: 'no', label: t('common.no') },
+            ]}
+          />
+          <p style={{ marginTop: 16 }}>{t('calibration.mono.introRight')}</p>
+          <CalibCanvas options={identityOptions} draw={monoRightStimulus} />
+          <Segmented
+            value={monoRight === null ? ('' as 'yes') : monoRight ? 'yes' : 'no'}
+            onChange={(v) => setMonoRight(v === 'yes')}
+            label={t('calibration.mono.seeSquare')}
+            options={[
+              { value: 'yes', label: t('common.yes') },
+              { value: 'no', label: t('common.no') },
+            ]}
+          />
+          {monoLeft === false || monoRight === false ? (
+            <Banner tone="warn">{t('calibration.mono.notVisible')}</Banner>
+          ) : null}
+        </Card>
+      ) : null}
+
+      {current === 'worth' ? (
+        <Card title={t('calibration.steps.worth')}>
+          <p>{t('calibration.worth.intro')}</p>
+          <CalibCanvas options={identityOptions} draw={drawWorth} testId="worth-canvas" />
+          <Field label={t('calibration.worth.question')}>
+            <Segmented
+              value={dotsSeen ?? 0}
+              onChange={(v) => {
+                setDotsSeen(v);
+                setAlternating(false);
+              }}
+              label={t('calibration.worth.question')}
+              options={[2, 3, 4, 5].map((n) => ({ value: n, label: String(n) }))}
+            />
+          </Field>
+          <label className="row">
+            <input type="checkbox" checked={alternating} onChange={(e) => setAlternating(e.target.checked)} />
+            <span>{t('calibration.worth.alternating')}</span>
+          </label>
+          {dotsSeen !== null || alternating ? (
+            <Banner
+              tone={w4dResult === 'diplopia' ? 'danger' : w4dResult === 'fusion' ? 'success' : 'info'}
+              title={t(`calibration.worth.results.${w4dResult}`)}
+            >
+              {w4dResult === 'diplopia'
+                ? t('calibration.worth.diplopiaCaution')
+                : t(`calibration.worth.explain.${w4dResult}`)}
+            </Banner>
+          ) : null}
+          <Field label={t('symptoms.notes')} htmlFor="w4d-notes">
+            <textarea
+              id="w4d-notes"
+              value={w4dNotes}
+              onChange={(e) => setW4dNotes(e.target.value)}
+              maxLength={2000}
+            />
+          </Field>
+        </Card>
+      ) : null}
+
+      {current === 'offset' ? (
+        <Card title={t('calibration.steps.offset')}>
+          <label className="row">
+            <input type="checkbox" checked={useClinical} onChange={(e) => setUseClinical(e.target.checked)} />
+            <span>{t('calibration.prism.useClinical')}</span>
+          </label>
+          {useClinical ? (
+            <>
+              <PrismInputForm value={prism} onChange={setPrism} geometry={geometry} />
+              <Button variant="primary" onClick={seedFromClinical} data-testid="seed-offset">
+                {t('calibration.prism.seed')}
+              </Button>
+            </>
+          ) : null}
+          <h3 style={{ marginTop: 16 }}>{t('calibration.offset.fineTitle')}</h3>
+          <p>{t('calibration.offset.fineIntro')}</p>
+          <p className="hint">{t('calibration.offset.keyboardHint')}</p>
+          <CalibCanvas options={baseOptions} draw={offsetStimulus} testId="offset-canvas" />
+          <div className="row">
+            <Segmented
+              value={nudge}
+              onChange={setNudge}
+              label="step"
+              options={[1, 5, 20].map((n) => ({ value: n, label: `${n} px` }))}
+            />
+            <Button onClick={() => nudgeLeft(-nudge, 0)} aria-label="left">
+              ←
+            </Button>
+            <Button onClick={() => nudgeLeft(nudge, 0)} aria-label="right">
+              →
+            </Button>
+            <Button onClick={() => nudgeLeft(0, -nudge)} aria-label="up">
+              ↑
+            </Button>
+            <Button onClick={() => nudgeLeft(0, nudge)} aria-label="down">
+              ↓
+            </Button>
+            <Button onClick={() => setLeftT((tr) => ({ ...tr, dx: -tr.dx }))}>
+              {t('calibration.offset.flipH')}
+            </Button>
+            <Button onClick={() => setLeftT({ ...IDENTITY_TRANSFORM })}>{t('common.reset')}</Button>
+          </div>
+          <p data-testid="offset-readout">
+            {t('calibration.offset.readout', {
+              dx: round(leftT.dx, 1),
+              dy: round(leftT.dy, 1),
+              delta: round(offsetDelta, 2),
+            })}
+          </p>
+          <details>
+            <summary>{t('calibration.offset.torsionTitle')}</summary>
+            <Banner tone="warn">{t('calibration.offset.torsionCaution')}</Banner>
+            <div className="row">
+              <Button onClick={() => rotateLeft(-MAX_ROTATION_STEP_DEG)}>−{MAX_ROTATION_STEP_DEG}°</Button>
+              <span>{leftT.rotationDeg.toFixed(2)}°</span>
+              <Button onClick={() => rotateLeft(MAX_ROTATION_STEP_DEG)}>+{MAX_ROTATION_STEP_DEG}°</Button>
+              <Button onClick={() => setLeftT((tr) => ({ ...tr, rotationDeg: 0 }))}>0°</Button>
+            </div>
+            <p className="hint">{t('calibration.offset.torsionEnableHint')}</p>
+          </details>
+        </Card>
+      ) : null}
+
+      {current === 'contrast' ? (
+        <Card title={t('calibration.steps.contrast')}>
+          <p>{t('calibration.contrast.intro')}</p>
+          <CalibCanvas options={contrastOptions} draw={contrastStimulus} testId="contrast-canvas" />
+          <p>
+            {t('calibration.contrast.current', {
+              value: Math.round(stair.value * 100),
+              trials: stair.trials.length,
+              reversals: stair.reversals.length,
+            })}
+          </p>
+          <div className="row">
+            <Button onClick={() => respondContrast('left')} disabled={balanceRatio !== null}>
+              {t('calibration.contrast.leftStronger')}
+            </Button>
+            <Button onClick={() => respondContrast('equal')} disabled={balanceRatio !== null}>
+              {t('calibration.contrast.equal')}
+            </Button>
+            <Button onClick={() => respondContrast('right')} disabled={balanceRatio !== null}>
+              {t('calibration.contrast.rightStronger')}
+            </Button>
+            <Button
+              variant="ghost"
+              onClick={() => {
+                setStair(createStaircase(CONTRAST_STAIRCASE));
+                setEqualCount(0);
+                setBalanceOverride(null);
+              }}
+            >
+              {t('common.reset')}
+            </Button>
+          </div>
+          {balanceRatio !== null ? (
+            <Banner tone="success" title={t('calibration.contrast.doneTitle')}>
+              {t('calibration.contrast.doneBody', { value: Math.round(balanceRatio * 100) })}
+            </Banner>
+          ) : null}
+        </Card>
+      ) : null}
+
+      {current === 'review' ? (
+        <Card title={t('calibration.steps.review')}>
+          <Field label={t('calibration.review.name')} htmlFor="profile-name">
+            <input
+              id="profile-name"
+              type="text"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              maxLength={120}
+            />
+          </Field>
+          <Field label={t('calibration.review.posture')} htmlFor="posture" hint={t('training.postureHint')}>
+            <input
+              id="posture"
+              type="text"
+              value={postureNote}
+              onChange={(e) => setPostureNote(e.target.value)}
+              maxLength={500}
+            />
+          </Field>
+          <table>
+            <tbody>
+              <tr>
+                <th>PPI</th>
+                <td>{ppi?.ppi}</td>
+              </tr>
+              <tr>
+                <th>{t('calibration.distance.label')}</th>
+                <td>{distanceCm} cm</td>
+              </tr>
+              <tr>
+                <th>{t('calibration.review.channels')}</th>
+                <td>
+                  {t('calibration.review.channelLine', {
+                    left: t(`calibration.glasses.${channels.left.channel}`),
+                    leftGain: channels.left.gain.toFixed(2),
+                    right: t(`calibration.glasses.${channels.right.channel}`),
+                    rightGain: channels.right.gain.toFixed(2),
+                  })}
+                </td>
+              </tr>
+              <tr>
+                <th>Worth 4-dot</th>
+                <td>{t(`calibration.worth.results.${w4dResult}`)}</td>
+              </tr>
+              <tr>
+                <th>{t('calibration.review.offset')}</th>
+                <td>
+                  dx {round(leftT.dx, 1)} px, dy {round(leftT.dy, 1)} px, {round(leftT.rotationDeg, 2)}° (≈{' '}
+                  {round(offsetDelta, 2)}Δ)
+                  {useClinical
+                    ? `; ${t('calibration.review.clinical', { delta: prism.amountDelta, base: prism.base })}`
+                    : ''}
+                </td>
+              </tr>
+              <tr>
+                <th>{t('calibration.review.balance')}</th>
+                <td>{Math.round((balanceRatio ?? 1) * 100)}%</td>
+              </tr>
+            </tbody>
+          </table>
+        </Card>
+      ) : null}
+
+      <div className="row" style={{ marginTop: 12 }}>
+        <Button onClick={() => setStep((s) => Math.max(0, s - 1))} disabled={step === 0}>
+          {t('common.back')}
+        </Button>
+        {current !== 'review' ? (
+          <Button
+            variant="primary"
+            onClick={() => setStep((s) => s + 1)}
+            disabled={!canNext()}
+            data-testid="wizard-next"
+          >
+            {t('common.next')}
+          </Button>
+        ) : (
+          <Button variant="primary" onClick={() => void save()} data-testid="wizard-save">
+            {t('calibration.review.save')}
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
