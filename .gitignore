@@ -15,3 +15,5 @@ test-results
 data/
 # Local npm cache kept inside the project (used to avoid writing to C:).
 .npm-cache/
+# Portable Node.js runtime for this machine (binary, never committed).
+.node/

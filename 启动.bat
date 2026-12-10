@@ -38,16 +38,45 @@ if not defined NODE_DIR if exist "H:\WorkBuddyCache\binaries\node\versions" (
   )
 )
 
-if not defined NODE_DIR (
-  echo [ERROR] Node.js was not found on this computer.
-  echo.
-  echo         This app needs Node.js 20 or newer.
-  echo         Install the LTS version from https://nodejs.org/ , then run
-  echo         this file again.
-  echo.
-  pause
-  exit /b 1
-)
+rem --- Last resort: fetch a portable copy automatically ----------------------
+rem Nothing found, so this is a fresh machine. Download the official portable
+rem build once, into this folder. Nothing is written to C:.
+rem Note: labels below are deliberately kept outside any ( ) block, because
+rem jumping to a label inside a block corrupts cmd's block parsing.
+if defined NODE_DIR goto :node_ready
+
+echo [INFO] Node.js was not found on this computer.
+echo        Downloading a portable copy ^(about 35 MB, one time only^)...
+echo        It stays inside this folder and can be deleted at any time.
+echo.
+where curl >nul 2>&1
+if errorlevel 1 goto :no_node
+
+set "NV=22.23.4"
+set "ZIP=%~dp0.tmp-node.zip"
+set "EXT=%~dp0.tmp-node-ext"
+set "FILE=node-v!NV!-win-x64.zip"
+rem A Chinese mirror first: nodejs.org is very slow from here.
+curl -L --fail --ssl-no-revoke --connect-timeout 20 --max-time 300 -o "!ZIP!" "https://registry.npmmirror.com/-/binary/node/v!NV!/!FILE!"
+if not errorlevel 1 goto :got_zip
+echo        Mirror failed, trying the official site ^(slower^)...
+curl -L --fail --ssl-no-revoke --connect-timeout 20 --max-time 900 -o "!ZIP!" "https://nodejs.org/dist/v!NV!/!FILE!"
+if errorlevel 1 goto :download_failed
+
+:got_zip
+if exist "!EXT!" rmdir /s /q "!EXT!"
+mkdir "!EXT!" 2>nul
+tar -xf "!ZIP!" -C "!EXT!" >nul 2>&1
+if not exist "!EXT!\node-v!NV!-win-x64\node.exe" goto :download_failed
+if not exist ".node" mkdir ".node"
+xcopy "!EXT!\node-v!NV!-win-x64\*" ".node\" /E /I /H /Y >nul
+rmdir /s /q "!EXT!" 2>nul
+del "!ZIP!" >nul 2>&1
+if not exist ".node\node.exe" goto :download_failed
+set "NODE_DIR=%~dp0.node"
+set "NODE_SRC=portable copy downloaded just now"
+
+:node_ready
 
 set "PATH=%NODE_DIR%;%PATH%"
 for /f "delims=" %%V in ('node -v 2^>nul') do set "NODE_VER=%%V"
@@ -102,3 +131,31 @@ call npm start
 echo.
 echo Server stopped.
 pause
+exit /b 0
+
+:download_failed
+echo.
+echo [ERROR] The download failed.
+echo.
+echo         The machine cannot reach nodejs.org right now. Two options:
+echo           1. Use a proxy, then run this file again:
+echo                set HTTPS_PROXY=http://127.0.0.1:7897
+echo                "启动.bat"
+echo           2. Download node-v22.23.4-win-x64.zip from nodejs.org yourself,
+echo              unpack it, and rename the inner folder to .node in this
+echo              directory ^(so that .node\node.exe exists^).
+echo.
+pause
+exit /b 1
+
+:no_node
+echo.
+echo [ERROR] Node.js was not found on this computer.
+echo.
+echo         This app needs Node.js 20 or newer, and the automatic download
+echo         could not run ^(curl.exe is missing^).
+echo         Install the LTS version from https://nodejs.org/ , then run this
+echo         file again.
+echo.
+pause
+exit /b 1
