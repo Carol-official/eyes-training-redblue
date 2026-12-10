@@ -1,5 +1,11 @@
 # Binocular Vision Explorer · 双眼视觉探索
 
+> **本仓库是个人自用的红蓝眼镜改版，非上游官方版本。**
+> 一键启动、数据备份与换电脑恢复步骤，见 **[本地使用说明.md](本地使用说明.md)**。
+>
+> This is a personal red-blue anaglyph fork for local use. See `本地使用说明.md` for the
+> one-click launcher, the fixed local address and the backup / restore workflow.
+
 ![Open the app / 打开应用](https://img.shields.io/badge/Open%20the%20app-%E6%89%93%E5%BC%80%E5%BA%94%E7%94%A8-2ea44f?style=for-the-badge)
 
 
