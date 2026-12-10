@@ -23,10 +23,14 @@ if errorlevel 1 (
 rem --- Already running? Then just open the browser -------------------------
 netstat -ano | findstr ":5173" | findstr "LISTENING" >nul 2>&1
 if not errorlevel 1 (
-  echo [INFO] Port 5173 is already in use - the app seems to be running.
-  echo        Opening the existing instance.
+  echo [INFO] Port 5173 is already in use - a server instance is running.
+  echo        Opening the existing instance instead of starting a new one.
+  echo.
+  echo        If the page looks OUTDATED after you changed files, that old
+  echo        instance is still holding the port. Close this window, end all
+  echo        node.exe processes in Task Manager, then run this file again.
   start "" "http://127.0.0.1:5173"
-  timeout /t 2 >nul
+  timeout /t 3 >nul
   exit /b 0
 )
 
