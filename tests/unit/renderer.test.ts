@@ -57,7 +57,10 @@ describe('renderer registry', () => {
     expect(DEFAULT_CHANNEL_MAP.right.channel).toBe('blue');
     expect(redEyeOf(DEFAULT_CHANNEL_MAP)).toBe('left');
     expect(partnerChannelOf(DEFAULT_CHANNEL_MAP)).toBe('blue');
-    const cyanProfile: EyeChannelMap = { left: DEFAULT_CHANNEL_MAP.left, right: { ...DEFAULT_CHANNEL_MAP.right, channel: 'cyan' } };
+    const cyanProfile: EyeChannelMap = {
+      left: DEFAULT_CHANNEL_MAP.left,
+      right: { ...DEFAULT_CHANNEL_MAP.right, channel: 'cyan' },
+    };
     expect(partnerChannelOf(cyanProfile)).toBe('cyan');
   });
 });

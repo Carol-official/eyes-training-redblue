@@ -8,8 +8,6 @@
 
 ![Open the app / 打开应用](https://img.shields.io/badge/Open%20the%20app-%E6%89%93%E5%BC%80%E5%BA%94%E7%94%A8-2ea44f?style=for-the-badge)
 
-
-
 ![CI](https://github.com/cjy20040604-hub/eyes-training/actions/workflows/ci.yml/badge.svg)
 
 **Live app · 在线应用：** <https://cjy20040604-hub.github.io/eyes-training/>
@@ -39,17 +37,20 @@ advice. Read [docs/SAFETY.md](docs/SAFETY.md) first.
   guard (transition rate limiter + rendered-frame flash detector).
 
   安全层：强制确认的首次免责声明，始终可见的黑白停止按钮（Esc），训练前后症状自查（PEDIG/ATS 复视频率量表），警示症状锁定，单次与全天时长上限，微休息，连续复视暂停进阶，光敏防护（亮度变化限速器 + 渲染画面闪烁检测器）。
+
 - Calibration wizard: credit-card PPI, viewing distance, glasses channel mapping + ghosting,  
   monocular checks, digital Worth 4-dot, clinical prism (Δ) entry with exact Δ→px conversion  
   seeding the virtual-prism offset, perceptual fine-tune, optional cyclotorsion (off by  
   default), contrast-balance staircase.
 
   校准向导：信用卡测量屏幕像素密度，观看距离，眼镜颜色通道映射与串扰调节，单眼可见性检查，数字化 Worth 四点检查，录入临床棱镜度（Δ）并精确换算为像素作为虚拟棱镜初始偏移，按知觉微调，可选的旋转斜视补偿（默认关闭），对比度平衡阶梯法。
+
 - Engine: per-eye layers, swappable renderers (anaglyph Canvas 2D / WebGL, side-by-side,  
   VR headset via WebXR — beta), per-eye affine transform, staircase, transition guard, flash  
   detector.
 
   引擎：左右眼独立图层，可替换渲染器（红青立体 Canvas 2D / WebGL、左右并排、通过 WebXR 使用 VR 头显——试用版），每只眼独立的仿射变换，阶梯法，亮度变化限速器，闪烁检测器。
+
 - Eight training modules, each separating visual difficulty (intensity metric) from game  
   difficulty, unlocked step by step:
   - L1 "Both Eyes On" (simultaneous perception) and L2 "Line Them Up" (flat fusion, with  
@@ -63,7 +64,7 @@ advice. Read [docs/SAFETY.md](docs/SAFETY.md) first.
   - Two-eye reading (alternate words, or Chinese characters, go to each eye; original texts).
   - Dichoptic video (built-in calm scenes or your own local video, with reduced strong-eye  
     contrast and complementary masks; brightness-capped and flash-checked).
-  八个训练模块，视觉难度（强度指标）与游戏难度分开调节，并逐步解锁：
+    八个训练模块，视觉难度（强度指标）与游戏难度分开调节，并逐步解锁：
   - L1“双眼同看”（同时知觉）和 L2“对齐它们”（平面融合，并记录感知偏差）。
   - L3“别丢了左眼”（抗抑制接星星：弱眼看星星，强眼看篮子）。
   - L4“伸展”（融合性聚散，记录破裂点与恢复点，只有水平方向，需医生同意）。
@@ -77,35 +78,42 @@ advice. Read [docs/SAFETY.md](docs/SAFETY.md) first.
   downloads, JSON backup/import, English + 简体中文.
 
   仪表盘：今天的计划与棱镜排进度条，可加入的阶段与解锁进度，进展图表（训练分钟、双眼平衡、感知偏差、接住率、聚散破裂/恢复点、立体视阈值、复视），可打印的医生报告与 CSV 下载，JSON 备份与导入，英文和简体中文界面。
+
 - Weekly check: the same four-step measurement every week (Worth 4-dot, perceived  
   alignment, contrast balance, random-dot stereo threshold) with no feedback or score, compared  
   with a baseline from the first two checks, and shown apart from in-game scores in the report.
 
   每周检查：每周相同的四步测量（Worth 四点、感知对准、对比度平衡、随机点立体视阈值），不提示对错也不计分，与最初两次检查形成的基线比较，并在报告中与游戏成绩分开展示。
+
 - Keeping the data and the habit: encrypted backups (AES-256, passphrase), persistent-storage  
   request, backup reminders, optional automatic backup to a folder (Chrome / Edge), a weekly  
   goal in training days, calendar reminders (.ics), and an app-icon badge on untrained days.
 
   保住数据、坚持训练：加密备份（AES-256，密码保护），申请持久存储，备份提醒，可选的自动备份到文件夹（Chrome / Edge），按训练天数计的每周目标，日历提醒（.ics），以及未训练日的应用图标角标。
+
 - Honest reports: one-eye check points (◇) in every module show, per eye, what got  
   through; sessions whose reports do not match never raise the difficulty.
 
   报告是否可信：每个模块都有只给一只眼看的验证点（◇），按眼统计看到的比例；报告对不上的训练不会提高难度。
+
 - Quick start in about 3 minutes; optional account with end-to-end encrypted cloud sync  
   (the server stores only ciphertext); one-click problem reports you review before sending;  
   WCAG 2.1 AA checks of every page.
 
   约 3 分钟的快速开始；可选的账号与端到端加密云同步（服务器只保存密文）；发送前可预览的一键问题报告；每个页面都经过 WCAG 2.1 AA 检查。
+
 - Weekly recap: a rule-based summary of the last 7 days that recent desktop Chrome can  
   rewrite with its built-in, on-device AI model. Only numbers go to the model; weeks with  
   warning symptoms are excluded; every draft is checked for diagnostic wording and invented  
   numbers before it is shown, with an evaluation page (`#/lab/insights`) for the real model.
 
   每周回顾：规则生成过去 7 天的摘要，较新的桌面版 Chrome 可以用浏览器内置、在本机运行的 AI 模型改写。模型只拿到数字；有警示症状的一周不会调用模型；每份草稿在显示前都会检查是否有诊断性措辞和编造的数字；另有评测页（`#/lab/insights`）用真实模型跑固定用例。
+
 - Honest dose: the session timer only runs while the stimulus is drawn, and input-driven  
   modules pause after a minute without input.
 
   诚实计时：只有画面真正在运行时才计时，需要操作的模块一分钟无操作会自动暂停。
+
 - PWA: installable, works offline, prompt-based service worker updates.
 
   PWA：可安装，可离线使用，有新版本时提示更新。

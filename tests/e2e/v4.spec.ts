@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { acceptDisclaimer, bundle, channelCentroid, importBundle, probe, unlockedHistory } from './helpers';
+import { acceptDisclaimer, bundle, eyeFigure, importBundle, probe, unlockedHistory } from './helpers';
 
 /**
  * 0.4 end to end: quick start, one-eye check points with their consistency report, and the
@@ -49,8 +49,8 @@ test('one-eye check points: a diamond appears to one eye; seeing it is recorded 
     point = (await probe(page))?.['catch'];
   }
   expect(point).toBeDefined();
-  // It is drawn in that eye's colour channel only.
-  const own = await channelCentroid(page, point!, 16, point!.eye === 'left' ? 'red' : 'cyan');
+  // It is drawn in that eye's own channel only.
+  const own = await eyeFigure(page, point!, 16, point!.eye, 'catch');
   expect(own).not.toBeNull();
   await page.keyboard.press('c');
   await page.clock.runFor(300);

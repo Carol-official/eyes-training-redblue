@@ -20,8 +20,11 @@ export function calibration(overrides: { balanceRatio?: number } = {}) {
     updatedAt: '2026-09-01T10:00:00.000Z',
     device: { ppi: 96, cardWidthPx: 323.5, dpr: 1, screenWidth: 1280, screenHeight: 720 },
     viewingDistanceCm: 60,
-    channels: { left: { channel: 'red', gain: 1, gamma: 1 }, right: { channel: 'cyan', gain: 1, gamma: 1 } },
+    channels: { left: { channel: 'red', gain: 1, gamma: 1 }, right: { channel: 'blue', gain: 1, gamma: 1 } },
     backgroundGray: 0,
+    // Printed-card look: each eye sees its own colour as a bright field and its picture as a
+    // hole in it. That is the app's default, so the pixel checks below model it.
+    polarity: 'field' as const,
     monocular: { leftVisible: true, rightVisible: true },
     worthFourDot: { result: 'left-suppression', dotsSeen: 3, notes: '' },
     clinicalPrism: {
@@ -164,18 +167,37 @@ export async function probePoint(page: Page, name: string): Promise<{ x: number;
 }
 
 /**
- * Centroid (page px) of the brightest single-channel pixels within `radius` of (x, y):
- * 'red' = left-eye-only light, 'cyan' = right-eye-only light. Dimmer pixels (e.g. the
- * half-intensity fusion frame) are excluded by a relative threshold.
+ * Centroid (page px) of one eye's picture, as the field polarity draws it: the left eye's
+ * field is red and the right eye's is blue, and a picture belonging to an eye is cut out of
+ * its own field (a hole the wearer sees through that lens as a dark shape). So the left
+ * eye's subject shows up as a red-channel hole, the right eye's as a blue-channel one.
+ *
+ * Returns null when that eye has nothing here — which is how the specs check that one eye's
+ * picture never reaches the other eye's channel. Only the field polarity is modelled; the
+ * e2e profile is pinned to it in `calibration()`.
+ *
+ * The reported point is the centre of the hole's bounding box, not its centroid: the shapes
+ * used by the modules (star, diamond, hollow ring, open tray) are symmetric about their own
+ * centre but carry unequal ink, and anti-aliased edges would drag a centroid off it.
+ *
+ * Pass `object` (a probe name) when the target moves: the object's position and the pixels
+ * are then read in the same page tick, so a fast falling stimulus cannot drift in between.
+ * The position that was actually used comes back as `at`.
  */
-export async function channelCentroid(
+export async function eyeFigure(
   page: Page,
   at: { x: number; y: number },
   radius: number,
-  channel: 'red' | 'cyan',
-): Promise<{ x: number; y: number; n: number } | null> {
+  eye: 'left' | 'right',
+  object?: string,
+): Promise<{ x: number; y: number; n: number; at: { x: number; y: number } } | null> {
   return page.evaluate(
-    ({ at, radius, channel }) => {
+    ({ at: given, radius, eye, object }) => {
+      const probe = (window as Window & { __bvProbe?: () => Record<string, { x: number; y: number }> })
+        .__bvProbe;
+      const live = object && probe ? probe()[object as string] : undefined;
+      const at = live ?? given;
+      if (!at) return null;
       const c = document.querySelector<HTMLCanvasElement>('[data-testid=training-canvas]');
       const ctx = c?.getContext('2d');
       if (!c || !ctx) return null;
@@ -188,26 +210,40 @@ export async function channelCentroid(
       const y1 = Math.min(c.height, Math.ceil((at.y - rect.top + radius) * sy));
       if (x1 <= x0 || y1 <= y0) return null;
       const d = ctx.getImageData(x0, y0, x1 - x0, y1 - y0).data;
-      const value = (i: number) => (channel === 'red' ? d[i]! : Math.min(d[i + 1]!, d[i + 2]!));
-      const other = (i: number) => (channel === 'red' ? Math.max(d[i + 1]!, d[i + 2]!) : d[i]!);
-      let max = 0;
-      for (let i = 0; i < d.length; i += 4) if (other(i) < 40 && value(i) > max) max = value(i);
-      if (max < 60) return null;
-      let tx = 0;
-      let ty = 0;
-      let n = 0;
       const w = x1 - x0;
+      // Red channel belongs to the left eye, blue to the right one; green is unused.
+      const self = (i: number) => (eye === 'left' ? d[i]! : d[i + 2]!);
+      // This eye's field level: the brightest its own channel gets in the box. A hole is
+      // measured against it rather than against 255, so a dimmed eye still reads correctly.
+      let level = 0;
+      for (let i = 0; i < d.length; i += 4) if (self(i) > level) level = self(i);
+      if (level < 100) return null;
+      const hole = level * 0.75;
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minY = Infinity;
+      let maxY = -Infinity;
+      let n = 0;
       for (let i = 0; i < d.length; i += 4) {
-        if (other(i) < 40 && value(i) >= max * 0.8) {
+        if (self(i) <= hole) {
           const p = i / 4;
-          tx += p % w;
-          ty += Math.floor(p / w);
+          const px = p % w;
+          const py = Math.floor(p / w);
+          if (px < minX) minX = px;
+          if (px > maxX) maxX = px;
+          if (py < minY) minY = py;
+          if (py > maxY) maxY = py;
           n++;
         }
       }
       if (!n) return null;
-      return { x: rect.left + (x0 + tx / n) / sx, y: rect.top + (y0 + ty / n) / sy, n };
+      return {
+        x: rect.left + (x0 + (minX + maxX + 1) / 2) / sx,
+        y: rect.top + (y0 + (minY + maxY + 1) / 2) / sy,
+        n,
+        at,
+      };
     },
-    { at, radius, channel },
+    { at, radius, eye, object },
   );
 }

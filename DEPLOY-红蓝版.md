@@ -34,39 +34,39 @@ npm install --cache ../.npm-cache
 
 所以新增了 `polarity`（合成方式），默认 `field`：
 
-| 模式 | 公式（每眼通道色 C，层亮度 L） | 观感 |
-|---|---|---|
+| 模式                        | 公式（每眼通道色 C，层亮度 L）        | 观感                   |
+| --------------------------- | ------------------------------------- | ---------------------- |
 | `field`（默认，对应参考卡） | `out = C_左·(1−L_左) + C_右·(1−L_右)` | 品红底，目标是深色剪影 |
-| `additive`（原行为） | `out = bg + C_左·L_左 + C_右·L_右` | 黑底，目标是亮色 |
+| `additive`（原行为）        | `out = bg + C_左·L_左 + C_右·L_右`    | 黑底，目标是亮色       |
 
 实测输出（真实浏览器，取像素值）：`field` 模式下空场 = `#FF00FF`、左眼层内容 = `#0000FF`、
 右眼层内容 = `#FF0000`，与你提供的参考图完全一致；`additive` 模式行为未变。
 
-| 文件 | 改动 |
-|---|---|
-| `src/engine/renderer/types.ts` | 新增 `Polarity`、`DEFAULT_POLARITY='field'`、`channelRgb()`；`channelColor()` 改为按峰值缩放 |
-| `src/engine/renderer/Canvas2dAnaglyphBackend.ts` | 实现 `field` 合成（白场 → `difference` 挖空 → `multiply` 上色 → `lighter` 叠加） |
-| `src/engine/renderer/WebglAnaglyphBackend.ts` | 着色器新增 `u_field`、`u_contrastLeft/Right`；`field` 下对比度作用于挖空深度而非场的亮度 |
-| `src/data/schema.ts` | 校准档案新增 `polarity`（`field` / `additive`，默认 `field`）；旧档案读取时自动补默认值，无需迁移 |
-| `src/safety/TrainingCanvas.tsx` | 训练渲染传递档案里的 `polarity` |
-| `src/calibration/stimuli.ts` | 新增 `redBlueCheckStimulus()`：按参考卡布局画出「一蓝一红两只帆船」 |
-| `src/calibration/Wizard.tsx` | 眼镜步骤新增「配色自检」：合成方式切换、帆船自检画布、以及视野底色 / 目标颜色的十六进制读数 |
-| `src/calibration/QuickStart.tsx` | 快速校准落盘 `polarity`；A/B 判定画布固定用 `additive`（该题问的是「哪个亮」） |
+| 文件                                             | 改动                                                                                              |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------- |
+| `src/engine/renderer/types.ts`                   | 新增 `Polarity`、`DEFAULT_POLARITY='field'`、`channelRgb()`；`channelColor()` 改为按峰值缩放      |
+| `src/engine/renderer/Canvas2dAnaglyphBackend.ts` | 实现 `field` 合成（白场 → `difference` 挖空 → `multiply` 上色 → `lighter` 叠加）                  |
+| `src/engine/renderer/WebglAnaglyphBackend.ts`    | 着色器新增 `u_field`、`u_contrastLeft/Right`；`field` 下对比度作用于挖空深度而非场的亮度          |
+| `src/data/schema.ts`                             | 校准档案新增 `polarity`（`field` / `additive`，默认 `field`）；旧档案读取时自动补默认值，无需迁移 |
+| `src/safety/TrainingCanvas.tsx`                  | 训练渲染传递档案里的 `polarity`                                                                   |
+| `src/calibration/stimuli.ts`                     | 新增 `redBlueCheckStimulus()`：按参考卡布局画出「一蓝一红两只帆船」                               |
+| `src/calibration/Wizard.tsx`                     | 眼镜步骤新增「配色自检」：合成方式切换、帆船自检画布、以及视野底色 / 目标颜色的十六进制读数       |
+| `src/calibration/QuickStart.tsx`                 | 快速校准落盘 `polarity`；A/B 判定画布固定用 `additive`（该题问的是「哪个亮」）                    |
 
 **校准里的诊断画面（A/B、Worth 4 点、偏移、对比度平衡）仍然固定 `additive`**，因为这些问题都是问
 「哪个更亮 / 看到几个点 / 什么颜色」，用亮场暗像会改变题意。只有训练会话和「配色自检」用你选的模式。
 
 ## 第一版改动：红蓝通道（2026-11-10）
 
-| 文件 | 改动 |
-|---|---|
-| `src/engine/renderer/types.ts` | 通道类型扩展为 `red / blue / cyan`；默认映射改为 `left=red, right=blue`；新增 `redEyeOf()`、`partnerChannelOf()` 等辅助函数 |
-| `src/engine/renderer/WebglAnaglyphBackend.ts` | `unitColor()` 同步支持蓝色通道 |
-| `src/data/schema.ts` | `channelNameSchema` 增加 `'blue'`（保留 `'cyan'` 以兼容旧校准档案，不需要升级数据库版本） |
-| `src/calibration/stimuli.ts` | 「红片眼 / 另一色通道眼」改为中性命名，不再把青色写死；Worth 4 点判读改用 `redEyeOf()` |
-| `src/calibration/QuickStart.tsx` | 新增「镜片类型」选择（红蓝 / 红青），A/B 判读按所选镜片配对通道 |
-| `src/calibration/Wizard.tsx` | 同上；测试画布固定 A=红、B=所选配对色，选择 A/B 时画面不再自行翻转 |
-| `src/i18n/zh-Hans.json`、`en.json` | 界面文案「红青」统一改为「红蓝」，新增 `calibration.lens.*` 与 `calibration.palette.*` 文案 |
+| 文件                                          | 改动                                                                                                                        |
+| --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `src/engine/renderer/types.ts`                | 通道类型扩展为 `red / blue / cyan`；默认映射改为 `left=red, right=blue`；新增 `redEyeOf()`、`partnerChannelOf()` 等辅助函数 |
+| `src/engine/renderer/WebglAnaglyphBackend.ts` | `unitColor()` 同步支持蓝色通道                                                                                              |
+| `src/data/schema.ts`                          | `channelNameSchema` 增加 `'blue'`（保留 `'cyan'` 以兼容旧校准档案，不需要升级数据库版本）                                   |
+| `src/calibration/stimuli.ts`                  | 「红片眼 / 另一色通道眼」改为中性命名，不再把青色写死；Worth 4 点判读改用 `redEyeOf()`                                      |
+| `src/calibration/QuickStart.tsx`              | 新增「镜片类型」选择（红蓝 / 红青），A/B 判读按所选镜片配对通道                                                             |
+| `src/calibration/Wizard.tsx`                  | 同上；测试画布固定 A=红、B=所选配对色，选择 A/B 时画面不再自行翻转                                                          |
+| `src/i18n/zh-Hans.json`、`en.json`            | 界面文案「红青」统一改为「红蓝」，新增 `calibration.lens.*` 与 `calibration.palette.*` 文案                                 |
 
 ## 关于红蓝与红青
 

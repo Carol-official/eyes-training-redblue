@@ -51,7 +51,10 @@ import {
 const STEPS = ['safety', 'screen', 'glasses', 'monocular', 'worth', 'offset', 'contrast', 'review'] as const;
 
 const hex = (rgb: readonly number[]): string =>
-  `#${rgb.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('').toUpperCase()}`;
+  `#${rgb
+    .map((v) => Math.round(v).toString(16).padStart(2, '0'))
+    .join('')
+    .toUpperCase()}`;
 
 /**
  * What each eye's field and target actually look like at the current settings. This is the
@@ -62,7 +65,8 @@ function paletteRows(channels: EyeChannelMap, polarity: Polarity, backgroundGray
   const gray: [number, number, number] = [backgroundGray, backgroundGray, backgroundGray];
   const row = (ch: EyeChannelMap['left']) => ({
     field: polarity === 'field' ? channelColor(ch.channel, ch.gain) : gray,
-    target: polarity === 'field' ? ([0, 0, 0] as [number, number, number]) : channelColor(ch.channel, ch.gain),
+    target:
+      polarity === 'field' ? ([0, 0, 0] as [number, number, number]) : channelColor(ch.channel, ch.gain),
     channel: ch.channel,
   });
   const left = row(channels.left);

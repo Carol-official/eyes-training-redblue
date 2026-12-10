@@ -58,13 +58,9 @@ export function ShutdownSection() {
           )}
         </div>
       ) : null}
-      {phase === 'closing' ? (
-        <p data-testid="shutdown-closing">{t('settings.shutdown.closing')}</p>
-      ) : null}
+      {phase === 'closing' ? <p data-testid="shutdown-closing">{t('settings.shutdown.closing')}</p> : null}
       {phase === 'closed' ? <Banner tone="success" title={t('settings.shutdown.closed')} /> : null}
-      {phase === 'unsupported' ? (
-        <Banner tone="warn" title={t('settings.shutdown.unsupported')} />
-      ) : null}
+      {phase === 'unsupported' ? <Banner tone="warn" title={t('settings.shutdown.unsupported')} /> : null}
     </Card>
   );
 }

@@ -4,7 +4,7 @@ import {
   LEFT_EYE_OFFSET_PX,
   acceptDisclaimer,
   bundle,
-  channelCentroid,
+  eyeFigure,
   importBundle,
   probePoint,
   unlockedHistory,
@@ -89,12 +89,12 @@ test('Brock string: each eye sees its own string; crossings and fading are recor
   await page.getByTestId('symptom-submit').click();
   await expect(page.getByTestId('hud-prompt')).toContainText('NEAR bead');
   // The ringed near bead has crossed disparity: relative to the calibrated prism offset, the
-  // left eye's (red) bead sits to the right of the right eye's (cyan) one.
+  // left eye's (red) bead sits to the right of the right eye's (blue) one.
   const left = await probePoint(page, 'targetLeft');
   const right = await probePoint(page, 'targetRight');
   expect(left.x - right.x - LEFT_EYE_OFFSET_PX).toBeGreaterThan(30);
-  expect(await channelCentroid(page, left, 16, 'red')).not.toBeNull();
-  expect(await channelCentroid(page, right, 16, 'cyan')).not.toBeNull();
+  expect(await eyeFigure(page, left, 16, 'left')).not.toBeNull();
+  expect(await eyeFigure(page, right, 16, 'right')).not.toBeNull();
   await page.keyboard.press('Space');
   await expect(page.getByTestId('hud-prompt')).toContainText('crossing seen');
   await expect(page.getByTestId('hud-prompt')).toContainText('MIDDLE bead', { timeout: 5000 });
@@ -111,11 +111,11 @@ test('two-eye reading: pages turn and "words missing" is recorded', async ({ pag
   await page.getByTestId('symptom-submit').click();
   // A passage may fit on one page on a large screen; then Space starts the next passage.
   await expect(page.getByTestId('hud-prompt')).toContainText(/Page 1 of \d|Last page/);
-  // Words alternate between the eyes: the text area has both red-only and cyan-only text.
+  // Words alternate between the eyes: the passage has holes in both the red and blue fields.
   const box = await page.getByTestId('training-canvas').boundingBox();
   const centre = { x: box!.x + box!.width / 2, y: box!.y + box!.height / 2 };
-  expect(await channelCentroid(page, centre, 300, 'red')).not.toBeNull();
-  expect(await channelCentroid(page, centre, 300, 'cyan')).not.toBeNull();
+  expect(await eyeFigure(page, centre, 300, 'left')).not.toBeNull();
+  expect(await eyeFigure(page, centre, 300, 'right')).not.toBeNull();
   await page.keyboard.press('Space');
   await expect(page.getByTestId('hud-score')).toContainText('1');
   await page.keyboard.press('ArrowDown');

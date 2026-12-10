@@ -4,7 +4,7 @@ import {
   ORIGIN,
   acceptDisclaimer,
   bundle,
-  channelCentroid,
+  eyeFigure,
   importBundle,
   probePoint,
   unlockedHistory,
@@ -27,7 +27,7 @@ async function startModule(page: Page, id: string) {
   await expect(page.getByTestId('training-canvas')).toBeVisible();
 }
 
-/** The left-eye object must be red-only light, the right-eye object cyan-only, where the module says. */
+/** The left eye's object must be cut out of the red field, the right eye's out of the blue one. */
 async function expectDrawnAt(
   page: Page,
   leftName: string,
@@ -36,15 +36,15 @@ async function expectDrawnAt(
 ) {
   const left = await probePoint(page, leftName);
   const right = await probePoint(page, rightName);
-  const red = await channelCentroid(page, left, radius.left, 'red');
-  const cyan = await channelCentroid(page, right, radius.right, 'cyan');
-  expect(red, `${leftName}: red (left-eye) pixels near its position`).not.toBeNull();
-  expect(cyan, `${rightName}: cyan (right-eye) pixels near its position`).not.toBeNull();
-  expect(Math.hypot(red!.x - left.x, red!.y - left.y)).toBeLessThan(6);
-  expect(Math.hypot(cyan!.x - right.x, cyan!.y - right.y)).toBeLessThan(6);
-  // And the eyes do not leak into each other's channel at those spots.
-  expect(await channelCentroid(page, left, 6, 'cyan')).toBeNull();
-  expect(await channelCentroid(page, right, 6, 'red')).toBeNull();
+  const leftFigure = await eyeFigure(page, left, radius.left, 'left', leftName);
+  const rightFigure = await eyeFigure(page, right, radius.right, 'right', rightName);
+  expect(leftFigure, `${leftName}: left-eye picture in the red field near its position`).not.toBeNull();
+  expect(rightFigure, `${rightName}: right-eye picture in the blue field near its position`).not.toBeNull();
+  expect(Math.hypot(leftFigure!.x - leftFigure!.at.x, leftFigure!.y - leftFigure!.at.y)).toBeLessThan(6);
+  expect(Math.hypot(rightFigure!.x - rightFigure!.at.x, rightFigure!.y - rightFigure!.at.y)).toBeLessThan(6);
+  // And neither eye's picture reaches the other eye's channel at those spots.
+  expect(await eyeFigure(page, left, 6, 'right')).toBeNull();
+  expect(await eyeFigure(page, right, 6, 'left')).toBeNull();
 }
 
 test.describe('stimulus rendering', () => {
@@ -53,7 +53,7 @@ test.describe('stimulus rendering', () => {
     await importBundle(page, bundle({ ...unlockedHistory(), balanceRatio: 0.6 }));
   });
 
-  test('L1: bird in the left eye (red), cage in the right eye (cyan)', async ({ page }) => {
+  test('L1: bird in the left eye (red), cage in the right eye (blue)', async ({ page }) => {
     await startModule(page, 'l1');
     await expectDrawnAt(page, 'bird', 'cage', { left: 26, right: 26 });
   });
@@ -72,16 +72,18 @@ test.describe('stimulus rendering', () => {
 
   test('L3: falling star in the left eye, basket in the right eye', async ({ page }) => {
     await startModule(page, 'l3');
-    // Stars fall slowly (about 1 px per frame), so position and pixels are read close enough.
+    // Stars fall slowly (about 1 px per frame), so position and pixels are read together.
     const star = await probePoint(page, 'star');
-    const red = await channelCentroid(page, star, 24, 'red');
-    expect(red).not.toBeNull();
-    expect(Math.hypot(red!.x - star.x, red!.y - star.y)).toBeLessThan(6);
-    // The basket is a wide open tray: check it is centred horizontally on its position.
+    const starFigure = await eyeFigure(page, star, 24, 'left', 'star');
+    expect(starFigure).not.toBeNull();
+    expect(Math.hypot(starFigure!.x - starFigure!.at.x, starFigure!.y - starFigure!.at.y)).toBeLessThan(6);
+    // The basket is a wide open tray: check it is centred horizontally on its position. A
+    // fallen cloud shares the right eye's field, so the box may hold its hole as well; the
+    // tolerance is therefore a little wider than the tray's own symmetry would need.
     const basket = await probePoint(page, 'basket');
-    const cyan = await channelCentroid(page, basket, 90, 'cyan');
-    expect(cyan).not.toBeNull();
-    expect(Math.abs(cyan!.x - basket.x)).toBeLessThan(6);
+    const basketFigure = await eyeFigure(page, basket, 90, 'right', 'basket');
+    expect(basketFigure).not.toBeNull();
+    expect(Math.abs(basketFigure!.x - basketFigure!.at.x)).toBeLessThan(10);
   });
 });
 

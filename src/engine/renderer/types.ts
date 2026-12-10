@@ -118,9 +118,5 @@ export function channelRgb(channel: ChannelName): [number, number, number] {
 export function channelColor(channel: ChannelName, intensity: number): [number, number, number] {
   const k = Math.max(0, Math.min(1, intensity));
   const peak = channelRgb(channel);
-  return [
-    Math.round(peak[0] * k),
-    Math.round(peak[1] * k),
-    Math.round(peak[2] * k),
-  ];
+  return [Math.round(peak[0] * k), Math.round(peak[1] * k), Math.round(peak[2] * k)];
 }
